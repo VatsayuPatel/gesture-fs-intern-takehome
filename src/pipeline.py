@@ -12,7 +12,11 @@ Useful docs:
   - HuggingFace pipelines: https://python.langchain.com/docs/integrations/llms/huggingface_pipelines/
 """
 
+import argparse
+import glob
 import os
+from typing import Any, Callable, Dict, List
+
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 from src.knowledge_base import build_knowledge_base
 
@@ -20,7 +24,7 @@ from src.knowledge_base import build_knowledge_base
 # ──────────────────────────────────────────────
 # Provided: local LLM (no API key needed)
 # ──────────────────────────────────────────────
-def get_llm():
+def get_llm() -> Callable[[str], List[Dict[str, str]]]:
     """Return a callable local LLM using flan-t5-base.
 
     Downloads ~1GB on first run, then cached.
@@ -32,7 +36,7 @@ def get_llm():
     tokenizer = AutoTokenizer.from_pretrained("google/flan-t5-base")
     model = AutoModelForSeq2SeqLM.from_pretrained("google/flan-t5-base")
 
-    def generate(prompt):
+    def generate(prompt: str) -> List[Dict[str, str]]:
         inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=512)
         outputs = model.generate(**inputs, max_new_tokens=150)
         text = tokenizer.decode(outputs[0], skip_special_tokens=True)
@@ -55,7 +59,10 @@ Client question: {question}
 Answer:"""
 
 
-def ask_question(vector_store, llm, question: str) -> dict:
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# TODO 1: Implement ask_question
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+def ask_question(vector_store: Any, llm: Callable[[str], List[Dict[str, str]]], question: str) -> Dict[str, Any]:
     """Retrieve relevant chunks and generate an answer.
 
     Steps:
@@ -78,44 +85,104 @@ def ask_question(vector_store, llm, question: str) -> dict:
             "sources" -> list[str]: the chunk texts that were retrieved
     """
     docs = vector_store.similarity_search(question, k=3)
-    context = "\n\n".join(doc.page_content for doc in docs)
+    sources: List[str] = [doc.page_content for doc in docs]
+    context = "\n\n".join(sources)
     prompt = PROMPT_TEMPLATE.format(context=context, question=question)
     result = llm(prompt)
-    answer = result[0]["generated_text"].strip()
-    return {"answer": answer, "sources": [doc.page_content for doc in docs]}
+    answer = ""
+    if isinstance(result, list) and len(result) > 0 and isinstance(result[0], dict):
+        answer = result[0].get("generated_text", "").strip()
+    else:
+        answer = str(result).strip()
+
+    return {"answer": answer, "sources": sources}
+
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# TODO 2: Complete the interactive loop
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+def run_single_query(data_dir: str, question: str) -> Dict[str, Any]:
+    """Build KB and LLM, answer a single question, and return the result."""
+    if not os.path.isdir(data_dir):
+        raise FileNotFoundError(f"Data directory not found: {data_dir}")
+
+    txt_files = glob.glob(os.path.join(data_dir, "**", "*.txt"), recursive=True)
+    if not txt_files:
+        raise FileNotFoundError(f"No .txt files found in data directory: {data_dir}")
+
+    vector_store = build_knowledge_base(data_dir)
+    llm = get_llm()
+    return ask_question(vector_store, llm, question)
 
 
 def main():
-    """Interactive Q&A loop.
-
-    Steps:
-      1. Build the knowledge base using build_knowledge_base()
-         with the data/ directory path.
-      2. Load the LLM using get_llm().
-      3. Start a loop that:
-          - Prompts the user for a question with input()
-          - Exits if they type "quit"
-          - Calls ask_question() with their input
-          - Prints the retrieved sources and the answer
-    """
+    """Interactive Q&A loop."""
     data_dir = os.path.join(os.path.dirname(__file__), "..", "data")
-    vector_store = build_knowledge_base(data_dir)
-    llm = get_llm()
 
+    parser = argparse.ArgumentParser(description="Interactive Q&A for agency docs")
+    parser.add_argument("--query", "-q", help="Single question to answer and exit", type=str)
+    args = parser.parse_args()
+
+    if args.query:
+        try:
+            result = run_single_query(data_dir, args.query)
+        except Exception as e:
+            print(f"Error: {e}")
+            return
+
+        print("\n📄 Sources:")
+        for i, src in enumerate(result.get("sources", []), start=1):
+            preview = src.strip().replace("\n", " ")
+            if len(preview) > 200:
+                preview = preview[:200].rstrip() + "..."
+            print(f"  {i}. {preview}")
+
+        print("\n💬 Answer:")
+        print(f"{result.get('answer', '')}\n")
+        return
+
+    try:
+        txt_files = glob.glob(os.path.join(data_dir, "**", "*.txt"), recursive=True)
+        if not txt_files:
+            print(f"Error: no .txt files found in data directory: {data_dir}")
+            return
+    except Exception as e:
+        print(f"Error checking data directory: {e}")
+        return
+
+    try:
+        vector_store = build_knowledge_base(data_dir)
+        llm = get_llm()
+    except Exception as e:
+        print(f"Failed to initialize knowledge base or LLM: {e}")
+        return
+
+    print("Interactive Q&A — type a question or 'quit' to exit.")
     while True:
-        question = input("Ask a question (or 'quit' to exit): ")
-        if question.strip().lower() == "quit":
+        try:
+            question = input("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nGoodbye!")
+            break
+
+        if question.lower() == "quit":
             print("Goodbye!")
             break
-        if not question.strip():
-            print("Please enter a question.")
+
+        if question == "":
+            print("Please enter a question or 'quit' to exit.")
             continue
 
         result = ask_question(vector_store, llm, question)
         print("\n📄 Sources:")
-        for i, source in enumerate(result["sources"], start=1):
-            print(f"  {i}. {source}")
-        print(f"\n💬 Answer: {result['answer']}")
+        for i, src in enumerate(result.get("sources", []), start=1):
+            preview = src.strip().replace("\n", " ")
+            if len(preview) > 200:
+                preview = preview[:200].rstrip() + "..."
+            print(f"  {i}. {preview}")
+
+        print("\n💬 Answer:")
+        print(f"{result.get('answer', '')}\n")
 
 
 if __name__ == "__main__":
