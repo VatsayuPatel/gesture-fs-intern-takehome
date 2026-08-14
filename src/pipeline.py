@@ -84,23 +84,15 @@ def ask_question(vector_store: Any, llm: Callable[[str], List[Dict[str, str]]], 
             "answer"  -> str: the generated answer
             "sources" -> list[str]: the chunk texts that were retrieved
     """
-    # 1. Retrieve top 3 relevant chunks
     docs = vector_store.similarity_search(question, k=3)
-
-    # 2. Extract their text and build a context
     sources: List[str] = [doc.page_content for doc in docs]
     context = "\n\n".join(sources)
-
-    # 3. Format the prompt
     prompt = PROMPT_TEMPLATE.format(context=context, question=question)
-
-    # 4. Call the LLM and extract the generated text
     result = llm(prompt)
     answer = ""
     if isinstance(result, list) and len(result) > 0 and isinstance(result[0], dict):
         answer = result[0].get("generated_text", "").strip()
     else:
-        # Fallback for unexpected LLM return shapes
         answer = str(result).strip()
 
     return {"answer": answer, "sources": sources}
@@ -110,15 +102,10 @@ def ask_question(vector_store: Any, llm: Callable[[str], List[Dict[str, str]]], 
 # TODO 2: Complete the interactive loop
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 def run_single_query(data_dir: str, question: str) -> Dict[str, Any]:
-    """Build KB and LLM, answer a single question, and return the result.
-
-    This helper is useful for tests and for the --query CLI mode.
-    """
-    # Validate data directory
+    """Build KB and LLM, answer a single question, and return the result."""
     if not os.path.isdir(data_dir):
         raise FileNotFoundError(f"Data directory not found: {data_dir}")
 
-    # Quick check: ensure there is at least one .txt file
     txt_files = glob.glob(os.path.join(data_dir, "**", "*.txt"), recursive=True)
     if not txt_files:
         raise FileNotFoundError(f"No .txt files found in data directory: {data_dir}")
@@ -129,18 +116,7 @@ def run_single_query(data_dir: str, question: str) -> Dict[str, Any]:
 
 
 def main():
-    """Interactive Q&A loop.
-
-    Steps:
-      1. Build the knowledge base using build_knowledge_base()
-         with the data/ directory path.
-      2. Load the LLM using get_llm().
-      3. Start a loop that:
-         - Prompts the user for a question with input()
-         - Exits if they type "quit"
-         - Calls ask_question() with their input
-         - Prints the retrieved sources and the answer
-    """
+    """Interactive Q&A loop."""
     data_dir = os.path.join(os.path.dirname(__file__), "..", "data")
 
     parser = argparse.ArgumentParser(description="Interactive Q&A for agency docs")
@@ -165,7 +141,6 @@ def main():
         print(f"{result.get('answer', '')}\n")
         return
 
-    # Interactive mode: validate data dir first
     try:
         txt_files = glob.glob(os.path.join(data_dir, "**", "*.txt"), recursive=True)
         if not txt_files:
@@ -175,7 +150,6 @@ def main():
         print(f"Error checking data directory: {e}")
         return
 
-    # Build knowledge base and load LLM once
     try:
         vector_store = build_knowledge_base(data_dir)
         llm = get_llm()
@@ -200,11 +174,8 @@ def main():
             continue
 
         result = ask_question(vector_store, llm, question)
-
-        # Print sources and answer
         print("\n📄 Sources:")
         for i, src in enumerate(result.get("sources", []), start=1):
-            # Show a short preview (first 200 chars) to keep output readable
             preview = src.strip().replace("\n", " ")
             if len(preview) > 200:
                 preview = preview[:200].rstrip() + "..."
